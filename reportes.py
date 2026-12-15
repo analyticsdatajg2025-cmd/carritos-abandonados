@@ -123,8 +123,9 @@ def reparar_texto(s):
 
 # ------------------------------------------------------------------- correo
 
-def bajar_adjunto(cfg):
-    """Busca en Gmail el correo del reporte y guarda su adjunto en descargas/."""
+def bajar_adjunto(cfg, fecha=None):
+    """Busca en Gmail el correo del reporte y guarda su adjunto en descargas/.
+    Con fecha (AAAA-MM-DD) busca solo el correo de ese dia: sirve para recuperar un dia perdido."""
     c = cfg["correo"]
     if not c.get("password"):
         sys.exit("Falta la contrasena de aplicacion en config.json -> correo.password")
@@ -146,8 +147,13 @@ def bajar_adjunto(cfg):
     imap.select(c.get("carpeta", "INBOX"))
 
     dias = max(1, int(c.get("dias_atras", 1)))
-    desde = (datetime.now() - pd.Timedelta(days=dias - 1)).strftime("%d-%b-%Y")
-    partes = ['(SINCE "' + desde + '")']
+    if fecha:
+        dia = datetime.strptime(fecha, "%Y-%m-%d")
+        partes = ['(SINCE "' + dia.strftime("%d-%b-%Y") + '")',
+                  '(BEFORE "' + (dia + pd.Timedelta(days=1)).strftime("%d-%b-%Y") + '")']
+    else:
+        desde = (datetime.now() - pd.Timedelta(days=dias - 1)).strftime("%d-%b-%Y")
+        partes = ['(SINCE "' + desde + '")']
     if c.get("remitente"):
         partes.append('(FROM "' + c["remitente"] + '")')
     consulta = " ".join(partes)
@@ -666,7 +672,7 @@ def main():
         origen = candidatos[-1]
         log("usando el mas reciente de descargas/: " + origen.name)
     else:
-        origen = bajar_adjunto(cfg)
+        origen = bajar_adjunto(cfg, args.fecha)
         if args.solo_correo:
             return
 

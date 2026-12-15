@@ -25,6 +25,10 @@ on:
         type: choice
         options: [reporte, worker, ambos]
         default: reporte
+      fecha:
+        description: 'Recuperar un dia perdido (AAAA-MM-DD). Vacio = hoy'
+        required: false
+        default: ''
 
 concurrency: carritos
 
@@ -58,11 +62,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           LECTURA: ${{ secrets.CARRITOS_CLAVE_LECTURA }}
           SUBIDA: ${{ secrets.CARRITOS_CLAVE_SUBIDA }}
+          GH_DISPARO: ${{ secrets.GH_DISPARO }}
         run: |
           test -n "$LECTURA" && test -n "$SUBIDA"
           npx --yes wrangler@4 deploy
           printf '%s' "$LECTURA" | npx --yes wrangler@4 secret put LECTURA_CLAVE
           printf '%s' "$SUBIDA"  | npx --yes wrangler@4 secret put SUBIDA_CLAVE
+          # Token de GitHub (fine-grained, solo «Actions: write» en este repo) para que el cron
+          # del Worker dispare el reporte a las 8:05 en punto. Sin el, el Worker no dispara nada.
+          if [ -n "$GH_DISPARO" ]; then printf '%s' "$GH_DISPARO" | npx --yes wrangler@4 secret put GH_DISPARO; fi
 
   reporte:
     needs: publicar-worker
@@ -86,6 +94,13 @@ jobs:
         if: github.event_name == 'schedule'
         env: { CLAVE: '${{ secrets.CARRITOS_CLAVE_LECTURA }}' }
         run: |
+          # Desde dic-2026 GitHub atrasa los cron de este repo 8 a 21 horas: si cae de madrugada
+          # el correo de hoy aun no llega (llega ~7:00). El disparo puntual lo hace el Worker (cron 8:05).
+          if [ "$(date +%-H)" -lt 7 ]; then
+            echo "listo=true" >> "$GITHUB_OUTPUT"
+            echo "Corrida atrasada de madrugada: el correo de hoy aun no llega; no hace nada."
+            exit 0
+          fi
           al_dia=$(curl -s -H "Authorization: Bearer $CLAVE" "${{ steps.url.outputs.url }}/estado.json" | jq -r '.al_dia // false')
           echo "listo=$al_dia" >> "$GITHUB_OUTPUT"
           [ "$al_dia" = true ] && echo "El reporte de hoy ya esta publicado; esta corrida de respaldo no hace nada." || true
@@ -100,4 +115,6 @@ jobs:
           GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
           PUBLICAR_URL: ${{ steps.url.outputs.url }}
           PUBLICAR_CLAVE: ${{ secrets.CARRITOS_CLAVE_SUBIDA }}
-        run: python reportes.py
+          FECHA: ${{ inputs.fecha }}
+        run: |
+          if [ -n "$FECHA" ]; then python reportes.py --fecha "$FECHA"; else python reportes.py; fi
