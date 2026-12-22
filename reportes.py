@@ -164,7 +164,9 @@ def avisar(cfg, motivo):
     msg = EmailMessage()
     msg["From"] = c["usuario"]
     msg["To"] = os.environ.get("ALERTA_PARA") or c["usuario"]
-    msg["Subject"] = "ALERTA: carritos abandonados sin publicar " + datetime.now().strftime("%Y-%m-%d %H:%M")
+    msg["Subject"] = "🚨 ALERTA 🚨 Carritos abandonados SIN PUBLICAR " + datetime.now().strftime("%d/%m %H:%M")
+    msg["X-Priority"] = "1"
+    msg["Importance"] = "high"
     msg.set_content("El reporte de hoy todavia no esta publicado.\n\nMotivo: " + motivo +
                     "\n\nSe reintenta solo hasta las 9:50 y otra vez a las 13:20 y 13:50.")
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=60) as s:
