@@ -24,12 +24,14 @@ import io
 import json
 import os
 import re
+import smtplib
 import ssl
 import sys
 import time
 import zipfile
 from datetime import datetime, timezone
 from email.header import decode_header, make_header
+from email.message import EmailMessage
 from ftplib import FTP, FTP_TLS
 from pathlib import Path
 
@@ -123,6 +125,54 @@ def reparar_texto(s):
 
 # ------------------------------------------------------------------- correo
 
+# Segundos de espera antes de cada intento de entrar a Gmail (unos 4 minutos en total).
+ESPERAS_GMAIL = (0, 5, 10, 20, 30, 45, 60, 60)
+
+
+def conectar_gmail(c):
+    """Entra a Gmail por IMAP con reintentos y tope.
+
+    Desde el 18/12/2026 Gmail contesta a ratos «BAD Failed to parse your command» al login que
+    sale de GitHub, con la clave buena. Cada intento abre otra conexion y alterna LOGIN con
+    AUTHENTICATE PLAIN. Si la clave es la mala, corta de una vez.
+    """
+    usuario, clave = c["usuario"], c["password"].replace(" ", "")
+    error = None
+    for n, espera in enumerate(ESPERAS_GMAIL):
+        time.sleep(espera)
+        log("conectando a " + c["servidor"] + ", intento " + str(n + 1))
+        try:
+            imap = imaplib.IMAP4_SSL(c["servidor"], c.get("puerto", 993),
+                                     ssl_context=ssl.create_default_context(), timeout=60)
+            if n % 2:
+                imap.authenticate("PLAIN", lambda _: ("\0" + usuario + "\0" + clave).encode())
+            else:
+                imap.login(usuario, clave)
+            return imap
+        except (imaplib.IMAP4.error, OSError) as e:
+            error = str(e)
+            log("no entro: " + error)
+            if "AUTHENTICATIONFAILED" in error or "Invalid credentials" in error:
+                sys.exit("Gmail dice que la clave no vale. Revisa la contrasena de aplicacion en "
+                         "https://myaccount.google.com/apppasswords")
+    sys.exit("Gmail rechazo el acceso " + str(len(ESPERAS_GMAIL)) + " veces seguidas: " + error)
+
+
+def avisar(cfg, motivo):
+    """Correo de alerta (sin datos de clientes). Va a ALERTA_PARA o, si no hay, al mismo buzon."""
+    c = cfg["correo"]
+    msg = EmailMessage()
+    msg["From"] = c["usuario"]
+    msg["To"] = os.environ.get("ALERTA_PARA") or c["usuario"]
+    msg["Subject"] = "ALERTA: carritos abandonados sin publicar " + datetime.now().strftime("%Y-%m-%d %H:%M")
+    msg.set_content("El reporte de hoy todavia no esta publicado.\n\nMotivo: " + motivo +
+                    "\n\nSe reintenta solo hasta las 9:50 y otra vez a las 13:20 y 13:50.")
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=60) as s:
+        s.login(c["usuario"], c["password"].replace(" ", ""))
+        s.send_message(msg)
+    log("alerta enviada")
+
+
 def bajar_adjunto(cfg, fecha=None):
     """Busca en Gmail el correo del reporte y guarda su adjunto en descargas/.
     Con fecha (AAAA-MM-DD) busca solo el correo de ese dia: sirve para recuperar un dia perdido."""
@@ -130,20 +180,7 @@ def bajar_adjunto(cfg, fecha=None):
     if not c.get("password"):
         sys.exit("Falta la contrasena de aplicacion en config.json -> correo.password")
 
-    log("conectando a " + c["servidor"] + " como " + c["usuario"])
-    imap = imaplib.IMAP4_SSL(c["servidor"], c.get("puerto", 993),
-                             ssl_context=ssl.create_default_context())
-    try:
-        imap.login(c["usuario"], c["password"].replace(" ", ""))
-    except imaplib.IMAP4.error as e:
-        sys.exit(
-            "Gmail rechazo el acceso: " + str(e) + "\n"
-            "Repasa, en este orden:\n"
-            "  1. que la contrasena de aplicacion sea de la cuenta " + c["usuario"] + "\n"
-            "     (una contrasena de aplicacion solo sirve en la cuenta donde se creo)\n"
-            "  2. que siga viva, en https://myaccount.google.com/apppasswords\n"
-            "  3. que IMAP este activado, en Gmail > Configuracion > Reenvio y correo POP/IMAP"
-        )
+    imap = conectar_gmail(c)
     imap.select(c.get("carpeta", "INBOX"))
 
     dias = max(1, int(c.get("dias_atras", 1)))
@@ -162,7 +199,7 @@ def bajar_adjunto(cfg, fecha=None):
     ids = datos[0].split() if ok == "OK" else []
     if not ids:
         imap.logout()
-        sys.exit("No hay correos que coincidan. Revisa correo.remitente y correo.dias_atras.")
+        sys.exit("Magento no envio el correo de " + (fecha or "hoy") + " (Gmail respondio bien, no hay correo).")
 
     patron_asunto = re.compile(c.get("asunto_contiene", ""), re.I)
     patron_adj = re.compile(c.get("adjunto_patron", r"\.(csv|txt|xlsx|zip)$"), re.I)
@@ -692,4 +729,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (Exception, SystemExit) as e:
+        # Solo la corrida de las 8:30 avisa (ALERTA=true lo manda el Worker): una alerta al dia.
+        if os.environ.get("ALERTA") == "true" and not (isinstance(e, SystemExit) and e.code in (None, 0)):
+            try:
+                avisar(cargar_config(), str(e) or type(e).__name__)
+            except Exception as fallo:
+                log("no se pudo enviar la alerta: " + str(fallo))
+        raise

@@ -38,12 +38,13 @@ export default {
     return texto("No existe", 404);
   },
 
-  // Cron de Cloudflare (8:05 y 9:35 de Lima, ver wrangler.toml): GitHub atrasa sus cron de 8 a 21
-  // horas, asi que el disparo puntual lo hace el Worker con workflow_dispatch. Una llamada por
-  // cron, sin reintentos ni reprogramacion. Si ya esta el de hoy, no dispara.
+  // Cron de Cloudflare (horas en wrangler.toml): GitHub atrasa sus cron de 8 a 21 horas, asi que el
+  // disparo puntual lo hace el Worker con workflow_dispatch. Como mucho 8 llamadas al dia, sin
+  // reprogramacion; si ya esta el de hoy, no dispara. La de las 8:30 avisa por correo si falla.
   async scheduled(evento, env) {
     if (!env.GH_DISPARO) return;
     if ((await env.CARRITOS.get("ultima")) === hoyLima()) return;
+    const alerta = new Date(evento.scheduledTime).toISOString().slice(11, 16) === "13:30" ? "true" : "";
     const r = await fetch(
       "https://api.github.com/repos/analyticsdatajg2025-cmd/carritos-abandonados/actions/workflows/carritos.yml/dispatches",
       {
@@ -53,7 +54,7 @@ export default {
           Accept: "application/vnd.github+json",
           "User-Agent": "carritos-abandonados-worker",
         },
-        body: JSON.stringify({ ref: "main", inputs: { que: "reporte" } }),
+        body: JSON.stringify({ ref: "main", inputs: { que: "reporte", alerta } }),
       },
     );
     if (!r.ok) console.log("disparo fallo: " + r.status + " " + (await r.text()).slice(0, 200));

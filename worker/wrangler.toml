@@ -4,9 +4,10 @@ compatibility_date = "2026-09-01"
 account_id = "c7cec21e43332c971b3dc3f5bcd40c22" # cuenta empresa (analytics.data.jg.2025)
 workers_dev = true
 
-# 8:05 y 9:35 de Lima (UTC-5): dispara el reporte en GitHub (scheduled() en index.js).
+# Lima (UTC-5): 8:05, 8:30, 8:50, 9:05, 9:30, 9:50, y 13:20 y 13:50 por si Magento solo manda el
+# correo de la tarde. Si el de hoy ya esta publicado, no dispara (scheduled() en index.js).
 [triggers]
-crons = ["5 13 * * *", "35 14 * * *"]
+crons = ["5,30,50 13,14 * * *", "20,50 18 * * *"]
 
 # El id lo completa el workflow (job «publicar-worker»): busca o crea el KV «carritos-abandonados».
 [[kv_namespaces]]

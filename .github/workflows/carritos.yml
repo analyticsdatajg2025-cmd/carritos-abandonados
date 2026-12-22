@@ -29,6 +29,10 @@ on:
         description: 'Recuperar un dia perdido (AAAA-MM-DD). Vacio = hoy'
         required: false
         default: ''
+      alerta:
+        description: 'true = avisar por correo si falla (lo manda el Worker a las 8:30)'
+        required: false
+        default: ''
 
 concurrency: carritos
 
@@ -95,7 +99,7 @@ jobs:
         env: { CLAVE: '${{ secrets.CARRITOS_CLAVE_LECTURA }}' }
         run: |
           # Desde dic-2026 GitHub atrasa los cron de este repo 8 a 21 horas: si cae de madrugada
-          # el correo de hoy aun no llega (llega ~7:00). El disparo puntual lo hace el Worker (cron 8:05).
+          # el correo de hoy aun no llega (llega ~7:00). El disparo puntual lo hace el Worker (desde las 8:05).
           if [ "$(date +%-H)" -lt 7 ]; then
             echo "listo=true" >> "$GITHUB_OUTPUT"
             echo "Corrida atrasada de madrugada: el correo de hoy aun no llega; no hace nada."
@@ -116,5 +120,7 @@ jobs:
           PUBLICAR_URL: ${{ steps.url.outputs.url }}
           PUBLICAR_CLAVE: ${{ secrets.CARRITOS_CLAVE_SUBIDA }}
           FECHA: ${{ inputs.fecha }}
+          ALERTA: ${{ inputs.alerta }}
+          ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
         run: |
           if [ -n "$FECHA" ]; then python reportes.py --fecha "$FECHA"; else python reportes.py; fi
